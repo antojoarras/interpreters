@@ -1,0 +1,367 @@
+<!doctype html>
+
+<html lang="es">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>SERRATOR — intérprete esotérico</title>
+<style>
+:root{--bg:#0b0b0d;--panel:#0f1113;--accent:#9a7cff;--muted:#99a3b2;--glass:rgba(255,255,255,0.03)}
+html,body{height:100%;margin:0;background:linear-gradient(180deg,#05060a, #0b0b0d);font-family:Inter, ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial}
+.container{display:grid;grid-template-columns:1fr 420px;gap:18px;padding:18px;height:100vh;box-sizing:border-box}
+.card{background:linear-gradient(180deg, rgba(255,255,255,0.02), rgba(255,255,255,0.01));border-radius:12px;padding:12px;box-shadow:0 6px 18px rgba(0,0,0,0.6);border:1px solid rgba(255,255,255,0.03)}
+.editor{display:flex;flex-direction:column;height:100%}
+textarea#code{flex:1;resize:none;background:transparent;color:#e6eef3;border:1px dashed rgba(255,255,255,0.04);padding:12px;font-family:ui-monospace, SFMono-Regular, Menlo, Monaco, 'Roboto Mono', monospace;font-size:13px;border-radius:8px}
+.controls{display:flex;gap:8px;margin-top:10px}
+button{background:linear-gradient(180deg, rgba(255,255,255,0.02), rgba(255,255,255,0.008));border:1px solid rgba(255,255,255,0.03);color:#e8eef6;padding:8px 10px;border-radius:8px;cursor:pointer}
+.small{font-size:12px;color:var(--muted)}
+.side{display:flex;flex-direction:column;height:100%}
+.panel{flex:1;display:flex;flex-direction:column;gap:10px}
+.gridView{overflow:auto;background:var(--panel);padding:8px;border-radius:8px;border:1px solid rgba(255,255,255,0.02);min-height:220px}
+.gridCell{display:inline-block;width:18px;height:18px;line-height:18px;text-align:center;font-size:12px;color:#cfe8ff;margin:1px;border-radius:3px}
+.status{display:flex;gap:8px;flex-wrap:wrap}
+.stack{background:var(--glass);padding:8px;border-radius:8px;min-height:60px;overflow:auto}
+.output{background:#030304;color:#b8ffd9;padding:8px;border-radius:8px;min-height:90px;white-space:pre-wrap;overflow:auto}
+.footer{font-size:12px;color:var(--muted);text-align:center;margin-top:8px}
+.flags{display:flex;gap:8px;flex-wrap:wrap}
+.label{font-size:12px;color:var(--muted)}
+</style>
+</head>
+<body>
+<div class="container">
+  <div class="card editor">
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
+      <div>
+        <strong>SERRATOR</strong> <span class="small">— lenguaje esotérico (intérprete en navegador)</span>
+      </div>
+      <div class="small">Grid 2D toroidal · decodificación dependiente de fase</div>
+    </div><textarea id="code" spellcheck="false"># Ejemplo: imprime "Hi" (usa rotaciones, fases y chequeos primos)
+
+0 72 . 0 105 . q
+
+Programa de prueba: fork y suma
+
+#>v
+
+^
+
+</textarea><div class="controls">
+  <button id="run">Run</button>
+  <button id="step">Step</button>
+  <button id="reset">Reset</button>
+  <button id="toggleVerbose">Toggle verbose</button>
+  <div style="flex:1"></div>
+  <div class="small">Phase: <span id="phaseDisplay">0</span> · Steps: <span id="stepsDisplay">0</span></div>
+</div>
+
+<div style="display:flex;gap:8px;margin-top:10px">
+  <div style="flex:1">
+    <div class="small">Entrada</div>
+    <textarea id="stdin" rows="3" style="width:100%;background:transparent;color:#e6eef3;border-radius:8px;border:1px dashed rgba(255,255,255,0.03);padding:8px"></textarea>
+  </div>
+  <div style="width:200px">
+    <div class="small">Opciones</div>
+    <div class="flags">
+      <label class="label"><input type="checkbox" id="enablePolymorph" checked> Polymorphism</label>
+      <label class="label"><input type="checkbox" id="enableEntropy" checked> Entropy</label>
+    </div>
+  </div>
+</div>
+
+<div style="margin-top:10px">
+  <div class="small">Salida</div>
+  <div id="output" class="output"></div>
+</div>
+
+<div class="footer">SERRATOR: diseñado para hacer que escribir programas sea doloroso y divertido. No apto para gente con paciencia limitada.</div>
+
+  </div>  <div class="card side">
+    <div style="display:flex;gap:8px;align-items:center;justify-content:space-between">
+      <div><strong>Estado</strong></div>
+      <div class="small">Stacks · IPs · Grid</div>
+    </div><div class="panel">
+  <div>
+    <div class="small">Pila de datos (top a la derecha)</div>
+    <div id="dataStack" class="stack"></div>
+  </div>
+
+  <div>
+    <div class="small">Pila alterna</div>
+    <div id="altStack" class="stack"></div>
+  </div>
+
+  <div>
+    <div class="small">IPs</div>
+    <div id="ips" class="stack"></div>
+  </div>
+
+  <div>
+    <div class="small">Grid</div>
+    <div id="gridView" class="gridView"></div>
+  </div>
+
+</div>
+
+  </div>
+</div><script>
+/*
+  SERRATOR — especificación reducida implementada:
+  - Grid 2D toroidal (similar a Befunge)
+  - IP(s) con dirección; se pueden clonar con 's'
+  - Cada cell es decodificada por mapCharToOpcode(c, phase, step)
+  - Phase cambia con instr X (xor) y con '#' toggle; la decodificación rota la tabla
+  - Ejecuta instrucciones básicas: dígitos, aritmética, movimiento, put/get, spawn, I/O
+  - '.' imprime top como carácter, pero solo si suma de dígitos es primo (ridículo requisito)
+  - 'p' pone en la grid: uses y,x,v (todos pop)
+  - 'g' obtiene de la grid: pushes charCode at (y,x)
+  - 'q' termina la IP
+  - 'R' rota la tabla de mapeo por n
+  - 'X' xor con top de pila al phase
+  - 'T' toggle temporal flag que altera comportamiento de ciertas instrucciones
+
+  No pretende ser completa pero sí bastante retorcida.
+*/
+
+// Helpers
+function isPrime(n){ if(n<2) return false; if(n%2===0) return n===2; for(let i=3;i*i<=n;i+=2) if(n%i===0) return false; return true }
+function sumDigits(n){ n=Math.abs(Math.trunc(Number(n))); let s=0; while(n){ s+=n%10; n=Math.trunc(n/10); } return s }
+
+// Interpreter state
+let state = null;
+
+function makeState(){
+  return {
+    grid: [],
+    h:0,w:0,
+    ips:[], // {x,y,dx,dy,alive}
+    dataStack:[],
+    altStack:[],
+    callStack:[],
+    phase:0,
+    stepCount:0,
+    temporal:false,
+    output:'',
+    running:false,
+    verbose:false,
+    seedEntropy:0,
+    rotateOffset:0
+  }
+}
+
+// base mapping table: character codes -> opcode names. We'll do rotation on chars by offset.
+const baseOps = {
+  '0':'push0','1':'push1','2':'push2','3':'push3','4':'push4','5':'push5','6':'push6','7':'push7','8':'push8','9':'push9',
+  '+':'add','-':'sub','*':'mul','/':'div','%':'mod',
+  '>':'right','<':'left','^':'up','v':'down',
+  '.':'out',' ,':'in',
+  'p':'put','g':'get','s':'spawn','?':'cond','#':'togglePhase','X':'xorPhase','R':'rotate','q':'quit','T':'temporal'
+}
+
+// create a rotatable mapping list (sequence of keys). Rotation changes meaning.
+let mapList = Object.keys(baseOps);
+
+function mapCharToOp(ch, phase, step){
+  // polymorphism: if code point>127, flip-case: choose alternate behavior
+  let code = ch.codePointAt(0) || 0;
+  // create index by xor with phase and step
+  let idx = (code ^ phase ^ step) % mapList.length;
+  if(idx<0) idx+=mapList.length;
+  let mapped = mapList[(idx + state.rotateOffset) % mapList.length];
+  // if high unicode, invert mapping for extra pain
+  if(code>127 && document.getElementById('enablePolymorph').checked){
+    // invert digits->ops
+    if(/[0-9]/.test(mapped)) mapped = mapped === 'push0' ? 'push1' : 'push0';
+  }
+  return baseOps[mapped] || 'nop';
+}
+
+function parseGrid(text){
+  const lines = text.replace(/\t/g,'    ').split('\n');
+  const h = lines.length;
+  const w = Math.max(...lines.map(l=>[...l].length));
+  const grid = Array.from({length:h},(_,y)=>{
+    const row = Array.from({length:w},(_,x)=> lines[y] && lines[y][x] ? lines[y][x] : ' ');
+    return row;
+  });
+  return {grid,w,h};
+}
+
+function reset(){
+  state = makeState();
+  const code = document.getElementById('code').value;
+  const g = parseGrid(code);
+  state.grid = g.grid; state.w=g.w; state.h=g.h;
+  // initial IP at 0,0 moving right
+  state.ips = [{x:0,y:0,dx:1,dy:0,alive:true,id:1}];
+  state.phase = 0; state.stepCount=0; state.output=''; state.seedEntropy = hashString(code);
+  renderAll();
+}
+
+function hashString(s){ let h=2166136261; for(let i=0;i<s.length;i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619); return Math.abs(h)
+}
+
+function stepOnce(){
+  if(!state) reset();
+  state.stepCount++;
+  const ipsSnapshot = state.ips.filter(ip=>ip.alive);
+  if(ipsSnapshot.length===0) { state.running=false; return }
+  for(const ip of ipsSnapshot){
+    if(!ip.alive) continue;
+    const ch = getCell(ip.x, ip.y);
+    const op = mapCharToOp(ch, state.phase, state.stepCount);
+    if(state.verbose) console.log('IP',ip.id,'pos',ip.x,ip.y,'ch',ch,'->',op,'phase',state.phase)
+    execOp(op, ip, ch);
+    if(ip.alive){
+      ip.x = (ip.x + ip.dx + state.w) % state.w;
+      ip.y = (ip.y + ip.dy + state.h) % state.h;
+    }
+  }
+  renderAll();
+}
+
+function runLoop(){
+  state.running = true;
+  const tick = () => {
+    if(!state.running) return;
+    stepOnce();
+    // stop if too many steps
+    if(state.stepCount>3000){ state.running=false; console.warn('Stopped after 3000 steps'); }
+    else requestAnimationFrame(tick);
+  }
+  requestAnimationFrame(tick);
+}
+
+function stopRun(){ state.running=false }
+
+// grid helpers
+function getCell(x,y){ if(y<0||x<0) return ' '; return state.grid[y][x] || ' ' }
+function setCell(x,y,ch){ state.grid[y][x]= ch }
+
+// Stack helpers
+function pop(stack){ return stack.length?stack.pop():0 }
+function push(stack,v){ stack.push(v) }
+
+// Exec ops
+function execOp(op, ip, ch){
+  const ds = state.dataStack; const as = state.altStack;
+  switch(op){
+    case 'push0': push(ds,0); break;
+    case 'push1': push(ds,1); break;
+    case 'push2': push(ds,2); break;
+    case 'push3': push(ds,3); break;
+    case 'push4': push(ds,4); break;
+    case 'push5': push(ds,5); break;
+    case 'push6': push(ds,6); break;
+    case 'push7': push(ds,7); break;
+    case 'push8': push(ds,8); break;
+    case 'push9': push(ds,9); break;
+    case 'add': { let b=pop(ds), a=pop(ds); push(ds, a+b); break }
+    case 'sub': { let b=pop(ds), a=pop(ds); push(ds, a-b); break }
+    case 'mul': { let b=pop(ds), a=pop(ds); push(ds, a*b); break }
+    case 'div': { let b=pop(ds), a=pop(ds); push(ds, b===0?0:Math.trunc(a/b)); break }
+    case 'mod': { let b=pop(ds), a=pop(ds); push(ds, b===0?0:a%b); break }
+    case 'right': ip.dx=1; ip.dy=0; break;
+    case 'left': ip.dx=-1; ip.dy=0; break;
+    case 'up': ip.dx=0; ip.dy=-1; break;
+    case 'down': ip.dx=0; ip.dy=1; break;
+    case 'out': {
+      let v = pop(ds);
+      // weird printing rule: only print if sumDigits(v) is prime OR temporal flag makes it print always
+      if(state.temporal || isPrime(sumDigits(v))){
+        state.output += String.fromCharCode(v%256);
+        document.getElementById('output').textContent = state.output;
+      }
+      break;
+    }
+    case 'in': {
+      const s = document.getElementById('stdin').value || '';
+      if(s.length) { push(ds, s.charCodeAt(0)); document.getElementById('stdin').value = s.slice(1) }
+      else push(ds, 0);
+      break;
+    }
+    case 'put': {
+      let v = pop(ds); let x = pop(ds); let y = pop(ds);
+      x = modFloor(x, state.w); y = modFloor(y, state.h);
+      if(Number.isFinite(v)) setCell(x,y, String.fromCharCode(v%65536));
+      break;
+    }
+    case 'get': {
+      let x = pop(ds); let y = pop(ds);
+      x = modFloor(x, state.w); y = modFloor(y, state.h);
+      push(ds, getCell(x,y).codePointAt(0) || 0);
+      break;
+    }
+    case 'spawn': {
+      // clone IP and rotate direction 90deg clockwise
+      const newIp = {x:ip.x,y:ip.y,dx:ip.dy,dy:-ip.dx,alive:true,id:Math.random().toString(36).slice(2)};
+      state.ips.push(newIp);
+      break;
+    }
+    case 'cond': {
+      let v = pop(ds); if(v===0){
+        // skip next cell by moving ip one extra step
+        ip.x = (ip.x + ip.dx + state.w) % state.w;
+        ip.y = (ip.y + ip.dy + state.h) % state.h;
+      }
+      break;
+    }
+    case 'togglePhase': { state.phase = (state.phase + 65535) & 0xFFFF; break }
+    case 'xorPhase': { let v = pop(ds); state.phase = state.phase ^ (v|0); break }
+    case 'rotate': { let n = pop(ds); state.rotateOffset = (state.rotateOffset + (n|0)) % mapList.length; break }
+    case 'temporal': { state.temporal = !state.temporal; break }
+    case 'quit': { ip.alive=false; break }
+    case 'nop': default: {
+      // if char is a printable ASCII digit sequence, try to parse a literal number from grid in direction
+      if(/[0-9]/.test(ch)){
+        // read contiguous digits from this cell forward
+        let s=''; let tx=ip.x, ty=ip.y; do{
+          const c = getCell(tx,ty); if(!/[0-9]/.test(c)) break; s+=c; tx=(tx+ip.dx+state.w)%state.w; ty=(ty+ip.dy+state.h)%state.h;
+        } while(s.length<20);
+        const num = parseInt(s,10) || 0; if(num!==0) push(state.dataStack,num);
+      }
+      break; }
+  }
+  // after each instruction we mix-in entropy a little
+  if(document.getElementById('enableEntropy').checked){
+    state.phase = (state.phase + ((state.seedEntropy >>> (state.stepCount%16)) & 0xFF)) & 0xFFFF;
+  }
+}
+
+function modFloor(a,m){ if(m===0) return 0; return ((a % m)+m)%m }
+
+// Rendering
+function renderAll(){
+  document.getElementById('phaseDisplay').textContent = state.phase;
+  document.getElementById('stepsDisplay').textContent = state.stepCount;
+  document.getElementById('dataStack').textContent = state.dataStack.join(' ');
+  document.getElementById('altStack').textContent = state.altStack.join(' ');
+  document.getElementById('ips').textContent = state.ips.filter(i=>i.alive).map(i=>`id:${i.id} x:${i.x} y:${i.y} d:${i.dx},${i.dy}`).join('\n');
+  // grid
+  const gv = document.getElementById('gridView'); gv.innerHTML='';
+  for(let y=0;y<state.h;y++){
+    const row = document.createElement('div'); row.style.marginBottom='2px';
+    for(let x=0;x<state.w;x++){
+      const span = document.createElement('span'); span.className='gridCell'; span.textContent = getCell(x,y);
+      // highlight IPs on cell
+      const hit = state.ips.some(ip=>ip.alive && ip.x===x && ip.y===y);
+      if(hit) span.style.boxShadow='inset 0 0 0 2px rgba(154,124,255,0.16)';
+      row.appendChild(span);
+    }
+    gv.appendChild(row);
+  }
+}
+
+// UI wiring
+document.getElementById('run').addEventListener('click', ()=>{ if(!state) reset(); state.verbose = document.getElementById('toggleVerbose').classList.contains('active'); runLoop() });
+document.getElementById('step').addEventListener('click', ()=>{ if(!state) reset(); stepOnce() });
+document.getElementById('reset').addEventListener('click', ()=>{ reset(); document.getElementById('output').textContent=''; });
+
+// Toggle verbose simple UI
+const togg = document.getElementById('toggleVerbose'); togg.addEventListener('click', ()=>{ state = state || makeState(); state.verbose = !state.verbose; togg.textContent = state.verbose? 'Verbose: ON':'Toggle verbose' });
+
+document.getElementById('code').addEventListener('input', ()=>{ /* live update grid when editing */ });
+
+// init
+reset();
+</script></body>
+</html>
